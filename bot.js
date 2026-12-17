@@ -21,6 +21,17 @@ app.get('/qr', async (req, res) => {
 });
 app.listen(process.env.PORT || 3000, () => console.log('Servidor web prendido'));
 
+async function cargarDesdeSupabase() {
+  try {
+    const { data } = await supabase.from('mensajes').select('autor,texto').order('id', { ascending: true }).limit(2000);
+    if (data) {
+      mensajesGuardados = data.map(d => ({ id: d.autor, texto: d.texto }));
+      console.log('Cargue ' + mensajesGuardados.length + ' mensajes desde Supabase');
+    }
+  } catch(e) { console.log('No pude cargar desde Supabase'); }
+}
+cargarDesdeSupabase();
+
 async function guardarEnSupabase(msg, autor, texto) {
   try {
     await supabase.from('mensajes').insert({ grupo_id: 'CHAT GENERAL', autor: autor, autor_nombre: '', texto: texto });
@@ -30,7 +41,7 @@ async function guardarEnSupabase(msg, autor, texto) {
 async function resumenInteligente(textoConCodigos) {
   try {
     let prompt = 'Eres asistente de WhatsApp en Colombia, comunidad IBAGUE ACTIVA. Te voy a dar mensajes. Cada mensaje tiene un codigo como [P1], [P2]. Esa es la persona que escribio. NO inventes nombres, NO escribas nombres. Haz un resumen COMPACTO, maximo 30 lineas. Agrupa por temas. Solo lo mas importante: quejas, propuestas, acuerdos y pendientes. REGLA OBLIGATORIA: Cada vez que menciones a una persona, tienes que poner su codigo entre corchetes, ejemplo [P1] dijo que ya pago, [P2] propuso el evento. NUNCA escribas el nombre, SOLO el codigo. PROHIBIDO usar asteriscos, numerales, guiones bajos o formato markdown. NO uses ** ni * ni ### ni __. Usa solo texto limpio, emojis y saltos de linea. Empieza directo con el primer tema, sin saludo, sin presentarte y sin decir RESUMEN DE CHAT GENERAL. NUNCA digas que la conversacion esta incompleta, solo resume lo que hay. Al final pon Acuerdos y Pendientes en 3 lineas. Conversacion: ' + textoConCodigos;
-    let url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + GEMINI_KEY;
+    let url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=' + GEMINI_KEY;
     const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) });
     const data = await res.json();
     if (data.error) return 'Error de Gemini: ' + data.error.message;
