@@ -29,18 +29,9 @@ const client = new Client({
   puppeteer: { headless: true, args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu'] }
 });
 
-let yaPidioCodigo = false;
-client.on('qr', async (qr) => {
-  if (yaPidioCodigo) return;
-  yaPidioCodigo = true;
-  try {
-    console.log('PIDIENDO CODIGO...');
-    const code = await client.requestPairingCode('13028023411');
-    console.log('TU CODIGO ES:', code);
-  } catch (e) {
-    console.log('ERROR COMPLETO:', JSON.stringify(e));
-    console.log('NO VOY A REINTENTAR, ESPERA 10 MINUTOS Y HAZ DEPLOY DE NUEVO');
-  }
+client.on('qr', (qr) => {
+  console.log('ESCANEA ESTE QR:');
+  qrcode.generate(qr, { small: true });
 });
 
 client.on('ready', async () => {
