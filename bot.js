@@ -1,22 +1,58 @@
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
-const QRCode = require('qrcode');
+const { Client, LocalAuth } = require('whatsapp-web.js');
+const qrcode = require('qrcode-terminal');
 const express = require('express');
-const pino = require('pino');
+const { createClient } = require('@supabase/supabase-js');
 const app = express();
 const GEMINI_KEY = process.env.GEMINI_KEY;
+const SUPABASE_URL = process.env.SUPABASE_URL;
+const SUPABASE_KEY = process.env.SUPABASE_KEY;
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 let mensajesGuardados = [];
-let ultimoQR = '';
-let sock = null;
 
 app.get('/', (req, res) => res.send('Bot de WhatsApp prendido'));
-app.get('/qr', async (req, res) => {
-  if (!ultimoQR) return res.send('Todavia no hay QR, espera 1 minuto y recarga');
-  try {
-    const img = await QRCode.toDataURL(ultimoQR);
-    res.send('<h1>Escanea este QR con WhatsApp</h1><img src="' + img + '" style="width:300px"><p>Recarga la pagina si cambia</p>');
-  } catch (e) { res.send('Error generando QR'); }
-});
 app.listen(process.env.PORT || 3000, () => console.log('Servidor web prendido'));
+
+async function guardarEnSupabase(msg) {
+  try {
+    const chat = await msg.getChat();
+    await supabase.from('mensajes').insert({
+      grupo_id: chat.id._serialized,
+      autor: msg.author || msg.from,
+      autor_nombre: msg._data.notifyName || '',
+      texto: msg.body
+    });
+  } catch (e) { console.log('Error guardando:', e.message); }
+}
+
+const client = new Client({
+  authStrategy: new LocalAuth(),
+  puppeteer: { headless: true, args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu'] }
+});
+
+let yaPidioCodigo = false;
+client.on('qr', async (qr) => {
+  if (yaPidioCodigo) return;
+  yaPidioCodigo = true;
+  try {
+    console.log('PIDIENDO CODIGO...');
+    const code = await client.requestPairingCode('13028023411');
+    console.log('TU CODIGO ES:', code);
+  } catch (e) {
+    console.log('ERROR COMPLETO:', JSON.stringify(e));
+    console.log('NO VOY A REINTENTAR, ESPERA 10 MINUTOS Y HAZ DEPLOY DE NUEVO');
+  }
+});
+
+client.on('ready', async () => {
+  console.log('BOT LISTO');
+  const chats = await client.getChats();
+  const grupo = chats.find(c => c.name === 'CHAT GENERAL');
+  if (grupo) {
+    const viejos = await grupo.fetchMessages({ limit: 2000 });
+    for (let m of viejos) { if (!m.fromMe) mensajesGuardados.push({ id: m.author || m.from, texto: m.body }); }
+    console.log('Listo Cargue mensajes viejos');
+  }
+});
 
 async function resumenInteligente(textoConCodigos) {
   try {
@@ -29,78 +65,32 @@ async function resumenInteligente(textoConCodigos) {
   } catch (e) { console.log(e); return 'Me fallo la IA, intenta de nuevo.'; }
 }
 
-async function iniciarBot() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth_info');
-  const { version } = await fetchLatestBaileysVersion();
-  sock = makeWASocket({
-    version,
-    auth: state,
-    logger: pino({ level: 'silent' }),
-    printQRInTerminal: false,
-    browser: ['IBAGUE ACTIVA', 'Chrome', '1.0']
-  });
-
-  sock.ev.on('creds.update', saveCreds);
-
-  sock.ev.on('connection.update', (update) => {
-    const { connection, lastDisconnect, qr } = update;
-    if (qr) {
-      ultimoQR = qr;
-      console.log('QR NUEVO LISTO, ABRE /qr EN EL NAVEGADOR');
-    }
-    if (connection === 'open') {
-      console.log('BOT LISTO');
-      ultimoQR = '';
-    }
-    if (connection === 'close') {
-      const motivo = lastDisconnect?.error?.output?.statusCode;
-      console.log('Conexion cerrada, motivo:', motivo);
-      if (motivo !== DisconnectReason.loggedOut) {
-        console.log('Reconectando...');
-        setTimeout(iniciarBot, 3000);
-      } else {
-        console.log('Sesion cerrada, escanea el QR de nuevo en /qr');
-        iniciarBot();
-      }
-    }
-  });
-
-  sock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify') return;
-    for (let m of messages) {
-      if (!m.message || m.key.fromMe) continue;
-      const texto = m.message.conversation || m.message.extendedTextMessage?.text || '';
-      if (!texto) continue;
-      const idPersona = m.key.participant || m.key.remoteJid;
-      const grupoId = m.key.remoteJid;
-      mensajesGuardados.push({ id: idPersona, texto: texto, grupoId: grupoId });
-      if (mensajesGuardados.length > 2000) mensajesGuardados.shift();
-
-      if (texto.toLowerCase() === 'hola') {
-        await sock.sendMessage(grupoId, { text: 'Hola Soy tu bot, escribe !resumen para resumir el grupo.' });
-      }
-
-      if (texto.toLowerCase() === '!resumen') {
-        let ultimos = mensajesGuardados.filter(x => x.grupoId === grupoId).slice(-2000);
-        let mapa = {}; let codigoAId = {}; let contador = 1;
-        for (let mm of ultimos) { if (!mapa[mm.id]) { let codigo = 'P' + contador++; mapa[mm.id] = codigo; codigoAId[codigo] = mm.id; } }
-        let textoConCodigos = ultimos.map(mm => '[' + mapa[mm.id] + '] ' + mm.texto).join('\n');
-        let resumen = await resumenInteligente(textoConCodigos);
-        resumen = resumen.replace(/\*/g, '').replace(/#/g, '').replace(/_/g, '');
-        let mentions = []; let textoConArroba = resumen;
-        let codigosOrdenados = Object.keys(codigoAId).sort((a, b) => parseInt(b.replace('P','')) - parseInt(a.replace('P','')));
-        for (let codigo of codigosOrdenados) {
-          if (textoConArroba.includes('[' + codigo + ']')) {
-            let jid = codigoAId[codigo];
-            if (!mentions.includes(jid)) mentions.push(jid);
-            let numero = jid.split('@')[0];
-            textoConArroba = textoConArroba.split('[' + codigo + ']').join('@' + numero);
-          }
+client.on('message', async (msg) => {
+  mensajesGuardados.push({ id: msg.author || msg.from, texto: msg.body });
+  if (mensajesGuardados.length > 2000) mensajesGuardados.shift();
+  guardarEnSupabase(msg);
+  if (msg.body.toLowerCase() === 'hola') { msg.reply('Hola Soy tu bot, escribe !resumen para resumir el grupo.'); }
+  if (msg.body.toLowerCase() === '!resumen') {
+    let ultimos = mensajesGuardados.slice(-2000);
+    let mapa = {}; let codigoAId = {}; let contador = 1;
+    for (let m of ultimos) { if (!mapa[m.id]) { let codigo = 'P' + contador++; mapa[m.id] = codigo; codigoAId[codigo] = m.id; } }
+    let textoConCodigos = ultimos.map(m => '[' + mapa[m.id] + '] ' + m.texto).join('\n');
+    let resumen = await resumenInteligente(textoConCodigos);
+    resumen = resumen.replace(/\*/g, '').replace(/#/g, '').replace(/_/g, '');
+    try {
+      const chat = await msg.getChat();
+      let mentions = []; let textoConArroba = resumen;
+      let codigosOrdenados = Object.keys(codigoAId).sort((a, b) => parseInt(b.replace('P','')) - parseInt(a.replace('P','')));
+      for (let codigo of codigosOrdenados) {
+        if (textoConArroba.includes('[' + codigo + ']')) {
+          let idSerializado = codigoAId[codigo];
+          let numero = idSerializado.split('@')[0];
+          if (!mentions.includes(idSerializado)) mentions.push(idSerializado);
+          textoConArroba = textoConArroba.split('[' + codigo + ']').join('@' + numero);
         }
-        await sock.sendMessage(grupoId, { text: textoConArroba, mentions: mentions });
       }
-    }
-  });
-}
-
-iniciarBot();
+      await chat.sendMessage(textoConArroba, { mentions: mentions });
+    } catch (e) { console.log('Error con menciones:', e.message); await msg.reply(resumen); }
+  }
+});
+client.initialize();
