@@ -1,10 +1,18 @@
 const { Client, LocalAuth } = require('whatsapp-web.js');
-const qrcode = require('qrcode-terminal');
+const QRCode = require('qrcode');
 const express = require('express');
 const app = express();
 const GEMINI_KEY = process.env.GEMINI_KEY;
 let mensajesGuardados = [];
+let ultimoQR = '';
 app.get('/', (req, res) => res.send('Bot de WhatsApp prendido'));
+app.get('/qr', async (req, res) => {
+  if (!ultimoQR) return res.send('Todavia no hay QR, espera 1 minuto y recarga');
+  try {
+    const img = await QRCode.toDataURL(ultimoQR);
+    res.send('<h1>Escanea este QR con WhatsApp</h1><img src="' + img + '" style="width:300px"><p>Recarga la pagina si cambia</p>');
+  } catch (e) { res.send('Error generando QR'); }
+});
 app.listen(process.env.PORT || 3000, () => console.log('Servidor web prendido'));
 const client = new Client({
   authStrategy: new LocalAuth(),
@@ -19,8 +27,8 @@ const client = new Client({
 });
 
 client.on('qr', (qr) => {
-  console.log('ESCANEA ESTE QR CON TU CELULAR');
-  qrcode.generate(qr, { small: true });
+  ultimoQR = qr;
+  console.log('QR NUEVO LISTO, ABRE /qr EN EL NAVEGADOR');
 });
 
 client.on('ready', async () => {
