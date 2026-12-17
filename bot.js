@@ -1,6 +1,7 @@
-const { Client, LocalAuth, RemoteAuth } = require('whatsapp-web.js');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
 const qrcode = require('qrcode');
 const express = require('express');
+const pino = require('pino');
 const { createClient } = require('@supabase/supabase-js');
 const app = express();
 const GEMINI_KEY = process.env.GEMINI_KEY;
@@ -9,57 +10,22 @@ const SUPABASE_KEY = process.env.SUPABASE_KEY;
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 let mensajesGuardados = [];
 let ultimoQR = '';
+let sock = null;
 
 app.get('/', (req, res) => res.send('Bot de WhatsApp prendido'));
 
 app.get('/qr', async (req, res) => {
-  if (!ultimoQR) return res.send('<h2>Esperando QR... recarga en 10 segundos</h2><script>setTimeout(()=>location.reload(),5000)</script>');
-  try {
-    const img = await qrcode.toDataURL(ultimoQR);
-    res.send('<h2>ESCANEA ESTE QR RAPIDO - cambia cada 20 segundos</h2><p>Recarga la pagina si se vence</p><img src="' + img + '" style="width:300px;height:300px"><br><button onclick="location.reload()">Recargar QR</button><script>setTimeout(()=>location.reload(),15000)</script>');
-  } catch (e) { res.send('Error generando QR, recarga'); }
+  if (!ultimoQR) return res.send('<h2>Esperando QR... recarga en 5 segundos</h2><script>setTimeout(()=>location.reload(),5000)</script>');
+  const img = await qrcode.toDataURL(ultimoQR);
+  res.send('<h2>ESCANEA ESTE QR RAPIDO</h2><img src="' + img + '" style="width:300px;height:300px"><br><button onclick="location.reload()">Recargar QR</button><script>setTimeout(()=>location.reload(),15000)</script>');
 });
-
 app.listen(process.env.PORT || 3000, () => console.log('Servidor web prendido'));
 
-async function guardarEnSupabase(msg) {
+async function guardarEnSupabase(msg, autor, texto) {
   try {
-    const chat = await msg.getChat();
-    await supabase.from('mensajes').insert({
-      grupo_id: chat.id._serialized,
-      autor: msg.author || msg.from,
-      autor_nombre: msg._data.notifyName || '',
-      texto: msg.body
-    });
-  } catch (e) { console.log('Error guardando:', e.message); }
+    await supabase.from('mensajes').insert({ grupo_id: 'CHAT GENERAL', autor: autor, autor_nombre: '', texto: texto });
+  } catch(e) {}
 }
-
-const client = new Client({
-  authStrategy: new LocalAuth(),
-  webVersionCache: { type: 'remote', remotePath: 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.2412.54.html' },
-  puppeteer: {
-    headless: true,
-    timeout: 120000,
-    args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-accelerated-2d-canvas','--no-first-run','--no-zygote','--single-process']
-  }
-});
-
-client.on('qr', (qr) => {
-  ultimoQR = qr;
-  console.log('QR NUEVO LISTO, ABRE /qr EN EL NAVEGADOR');
-});
-
-client.on('ready', async () => {
-  console.log('BOT LISTO');
-  ultimoQR = '';
-  const chats = await client.getChats();
-  const grupo = chats.find(c => c.name === 'CHAT GENERAL');
-  if (grupo) {
-    const viejos = await grupo.fetchMessages({ limit: 2000 });
-    for (let m of viejos) { if (!m.fromMe) mensajesGuardados.push({ id: m.author || m.from, texto: m.body }); }
-    console.log('Listo Cargue mensajes viejos');
-  }
-});
 
 async function resumenInteligente(textoConCodigos) {
   try {
@@ -69,35 +35,56 @@ async function resumenInteligente(textoConCodigos) {
     const data = await res.json();
     if (data.error) return 'Error de Gemini: ' + data.error.message;
     return data.candidates[0].content.parts[0].text;
-  } catch (e) { console.log(e); return 'Me fallo la IA, intenta de nuevo.'; }
+  } catch (e) { return 'Me fallo la IA, intenta de nuevo.'; }
 }
 
-client.on('message', async (msg) => {
-  mensajesGuardados.push({ id: msg.author || msg.from, texto: msg.body });
-  if (mensajesGuardados.length > 2000) mensajesGuardados.shift();
-  guardarEnSupabase(msg);
-  if (msg.body.toLowerCase() === 'hola') { msg.reply('Hola Soy tu bot, escribe !resumen para resumir el grupo.'); }
-  if (msg.body.toLowerCase() === '!resumen') {
-    let ultimos = mensajesGuardados.slice(-2000);
-    let mapa = {}; let codigoAId = {}; let contador = 1;
-    for (let m of ultimos) { if (!mapa[m.id]) { let codigo = 'P' + contador++; mapa[m.id] = codigo; codigoAId[codigo] = m.id; } }
-    let textoConCodigos = ultimos.map(m => '[' + mapa[m.id] + '] ' + m.texto).join('\n');
-    let resumen = await resumenInteligente(textoConCodigos);
-    resumen = resumen.replace(/\*/g, '').replace(/#/g, '').replace(/_/g, '');
-    try {
-      const chat = await msg.getChat();
-      let mentions = []; let textoConArroba = resumen;
-      let codigosOrdenados = Object.keys(codigoAId).sort((a, b) => parseInt(b.replace('P','')) - parseInt(a.replace('P','')));
-      for (let codigo of codigosOrdenados) {
-        if (textoConArroba.includes('[' + codigo + ']')) {
-          let idSerializado = codigoAId[codigo];
-          let numero = idSerializado.split('@')[0];
-          if (!mentions.includes(idSerializado)) mentions.push(idSerializado);
-          textoConArroba = textoConArroba.split('[' + codigo + ']').join('@' + numero);
-        }
+async function iniciar() {
+  const { state, saveCreds } = await useMultiFileAuthState('auth_info');
+  const { version } = await fetchLatestBaileysVersion();
+  sock = makeWASocket({ version, auth: state, printQRInTerminal: false, logger: pino({ level: 'silent' }), browser: ['Bot Ibague', 'Chrome', '1.0'] });
+  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('connection.update', (update) => {
+    const { connection, lastDisconnect, qr } = update;
+    if (qr) { ultimoQR = qr; console.log('QR NUEVO LISTO, ABRE /qr EN EL NAVEGADOR'); }
+    if (connection === 'open') { console.log('BOT LISTO'); ultimoQR = ''; }
+    if (connection === 'close') {
+      const debeReconectar = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+      console.log('Conexion cerrada, reconectando...', debeReconectar);
+      if (debeReconectar) iniciar();
+    }
+  });
+  sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (let m of messages) {
+      if (!m.message || m.key.fromMe) continue;
+      let texto = m.message.conversation || m.message.extendedTextMessage?.text || '';
+      if (!texto) continue;
+      let autor = m.key.participant || m.key.remoteJid;
+      let grupoId = m.key.remoteJid;
+      mensajesGuardados.push({ id: autor, texto });
+      if (mensajesGuardados.length > 2000) mensajesGuardados.shift();
+      guardarEnSupabase(m, autor, texto);
+      if (texto.toLowerCase() === 'hola') {
+        await sock.sendMessage(grupoId, { text: 'Hola Soy tu bot, escribe !resumen para resumir el grupo.' });
       }
-      await chat.sendMessage(textoConArroba, { mentions: mentions });
-    } catch (e) { console.log('Error con menciones:', e.message); await msg.reply(resumen); }
-  }
-});
-client.initialize();
+      if (texto.toLowerCase() === '!resumen') {
+        let ultimos = mensajesGuardados.slice(-2000);
+        let mapa = {}; let codigoAId = {}; let contador = 1;
+        for (let mm of ultimos) { if (!mapa[mm.id]) { let codigo = 'P' + contador++; mapa[mm.id] = codigo; codigoAId[codigo] = mm.id; } }
+        let textoConCodigos = ultimos.map(mm => '[' + mapa[mm.id] + '] ' + mm.texto).join('\n');
+        let resumen = await resumenInteligente(textoConCodigos);
+        resumen = resumen.replace(/\*/g, '').replace(/#/g, '').replace(/_/g, '');
+        let mentions = [];
+        let textoConArroba = resumen;
+        let codigosOrdenados = Object.keys(codigoAId).sort((a,b) => parseInt(b.replace('P','')) - parseInt(a.replace('P','')));
+        for (let codigo of codigosOrdenados) {
+          if (textoConArroba.includes('[' + codigo + ']')) {
+            if (!mentions.includes(codigoAId[codigo])) mentions.push(codigoAId[codigo]);
+            textoConArroba = textoConArroba.split('[' + codigo + ']').join('@' + codigoAId[codigo].split('@')[0]);
+          }
+        }
+        await sock.sendMessage(grupoId, { text: textoConArroba, mentions });
+      }
+    }
+  });
+}
+iniciar();
