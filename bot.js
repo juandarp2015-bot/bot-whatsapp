@@ -41,11 +41,19 @@ async function guardarEnSupabase(msg, autor, texto) {
 async function resumenInteligente(textoConCodigos) {
   try {
     let prompt = 'Eres asistente de WhatsApp en Colombia, comunidad IBAGUE ACTIVA. Te voy a dar mensajes. Cada mensaje tiene un codigo como [P1], [P2]. Esa es la persona que escribio. NO inventes nombres, NO escribas nombres. Haz un resumen COMPACTO, maximo 30 lineas. Agrupa por temas. Solo lo mas importante: quejas, propuestas, acuerdos y pendientes. REGLA OBLIGATORIA: Cada vez que menciones a una persona, tienes que poner su codigo entre corchetes, ejemplo [P1] dijo que ya pago, [P2] propuso el evento. NUNCA escribas el nombre, SOLO el codigo. PROHIBIDO usar asteriscos, numerales, guiones bajos o formato markdown. NO uses ** ni * ni ### ni __. Usa solo texto limpio, emojis y saltos de linea. Empieza directo con el primer tema, sin saludo, sin presentarte y sin decir RESUMEN DE CHAT GENERAL. NUNCA digas que la conversacion esta incompleta, solo resume lo que hay. Al final pon Acuerdos y Pendientes en 3 lineas. Conversacion: ' + textoConCodigos;
-    let url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=' + GEMINI_KEY;
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) });
-    const data = await res.json();
-    if (data.error) return 'Error de Gemini: ' + data.error.message;
-    return data.candidates[0].content.parts[0].text;
+    let modelos = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+    for (let modelo of modelos) {
+      try {
+        let url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelo + ':generateContent?key=' + GEMINI_KEY;
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) });
+        const data = await res.json();
+        if (data.candidates && data.candidates[0]) {
+          return data.candidates[0].content.parts[0].text;
+        }
+        console.log('Fallo modelo ' + modelo + ': ' + (data.error ? data.error.message : 'sin respuesta'));
+      } catch(e) { console.log('Error con modelo ' + modelo); }
+    }
+    return 'La IA esta saturada en este momento, espera 1 minuto y escribe !resumen otra vez.';
   } catch (e) { return 'Me fallo la IA, intenta de nuevo.'; }
 }
 
