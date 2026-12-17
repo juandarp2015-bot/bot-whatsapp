@@ -1,5 +1,5 @@
 const { Client, LocalAuth } = require('whatsapp-web.js');
-const qrcode = require('qrcode-terminal');
+const qrcode = require('qrcode');
 const express = require('express');
 const { createClient } = require('@supabase/supabase-js');
 const app = express();
@@ -8,8 +8,18 @@ const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_KEY;
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 let mensajesGuardados = [];
+let ultimoQR = '';
 
 app.get('/', (req, res) => res.send('Bot de WhatsApp prendido'));
+
+app.get('/qr', async (req, res) => {
+  if (!ultimoQR) return res.send('<h2>Esperando QR... recarga en 10 segundos</h2>');
+  try {
+    const img = await qrcode.toDataURL(ultimoQR);
+    res.send('<h2>ESCANEA ESTE QR RAPIDO - cambia cada 20 segundos</h2><p>Recarga la pagina si se vence</p><img src="' + img + '" style="width:300px;height:300px"><br><button onclick="location.reload()">Recargar QR</button>');
+  } catch (e) { res.send('Error generando QR, recarga'); }
+});
+
 app.listen(process.env.PORT || 3000, () => console.log('Servidor web prendido'));
 
 async function guardarEnSupabase(msg) {
@@ -30,12 +40,13 @@ const client = new Client({
 });
 
 client.on('qr', (qr) => {
-  console.log('ESCANEA ESTE QR:');
-  qrcode.generate(qr, { small: true });
+  ultimoQR = qr;
+  console.log('QR NUEVO LISTO, ABRE /qr EN EL NAVEGADOR');
 });
 
 client.on('ready', async () => {
   console.log('BOT LISTO');
+  ultimoQR = '';
   const chats = await client.getChats();
   const grupo = chats.find(c => c.name === 'CHAT GENERAL');
   if (grupo) {
