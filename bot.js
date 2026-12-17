@@ -20,8 +20,8 @@ client.on('qr', async (qr) => {
     const code = await client.requestPairingCode('13028023411');
     console.log('TU CODIGO ES:', code);
   } catch (e) {
-    console.log('Error pidiendo codigo, esperando QR nuevo...', e.message);
-    yaPidioCodigo = false;
+    console.log('ERROR COMPLETO:', JSON.stringify(e));
+    console.log('NO VOY A REINTENTAR, ESPERA 10 MINUTOS Y HAZ DEPLOY DE NUEVO');
   }
 });
 
