@@ -8,7 +8,14 @@ app.get('/', (req, res) => res.send('Bot de WhatsApp prendido'));
 app.listen(process.env.PORT || 3000, () => console.log('Servidor web prendido'));
 const client = new Client({
   authStrategy: new LocalAuth(),
-  puppeteer: { headless: true, args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu'] }
+  webVersionCache: {
+    type: 'remote',
+    remotePath: 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.3000.1017050374-alpha.html'
+  },
+  puppeteer: {
+    headless: true,
+    args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu','--no-first-run','--no-zygote','--single-process','--disable-accelerated-2d-canvas']
+  }
 });
 
 let yaPidioCodigo = false;
