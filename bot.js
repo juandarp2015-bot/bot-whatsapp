@@ -10,7 +10,11 @@ const client = new Client({
   authStrategy: new LocalAuth(),
   puppeteer: { headless: true, args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu'] }
 });
-client.on('qr', (qr) => { console.log('ESCANEA ESTE QR:'); qrcode.generate(qr, {small: true}); });
+client.on('qr', async (qr) => {
+  console.log('PIDIENDO CODIGO...');
+  const code = await client.requestPairingCode('13028023411');
+  console.log('TU CODIGO ES:', code);
+});
 client.on('ready', async () => {
   console.log('BOT LISTO');
   const chats = await client.getChats();
