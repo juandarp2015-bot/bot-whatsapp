@@ -1,4 +1,4 @@
-const { Client, LocalAuth } = require('whatsapp-web.js');
+const { Client, LocalAuth, RemoteAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode');
 const express = require('express');
 const { createClient } = require('@supabase/supabase-js');
@@ -13,10 +13,10 @@ let ultimoQR = '';
 app.get('/', (req, res) => res.send('Bot de WhatsApp prendido'));
 
 app.get('/qr', async (req, res) => {
-  if (!ultimoQR) return res.send('<h2>Esperando QR... recarga en 10 segundos</h2>');
+  if (!ultimoQR) return res.send('<h2>Esperando QR... recarga en 10 segundos</h2><script>setTimeout(()=>location.reload(),5000)</script>');
   try {
     const img = await qrcode.toDataURL(ultimoQR);
-    res.send('<h2>ESCANEA ESTE QR RAPIDO - cambia cada 20 segundos</h2><p>Recarga la pagina si se vence</p><img src="' + img + '" style="width:300px;height:300px"><br><button onclick="location.reload()">Recargar QR</button>');
+    res.send('<h2>ESCANEA ESTE QR RAPIDO - cambia cada 20 segundos</h2><p>Recarga la pagina si se vence</p><img src="' + img + '" style="width:300px;height:300px"><br><button onclick="location.reload()">Recargar QR</button><script>setTimeout(()=>location.reload(),15000)</script>');
   } catch (e) { res.send('Error generando QR, recarga'); }
 });
 
@@ -36,7 +36,12 @@ async function guardarEnSupabase(msg) {
 
 const client = new Client({
   authStrategy: new LocalAuth(),
-  puppeteer: { headless: true, args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu'] }
+  webVersionCache: { type: 'remote', remotePath: 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.2412.54.html' },
+  puppeteer: {
+    headless: true,
+    timeout: 120000,
+    args: ['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-accelerated-2d-canvas','--no-first-run','--no-zygote','--single-process']
+  }
 });
 
 client.on('qr', (qr) => {
